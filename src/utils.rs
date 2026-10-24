@@ -134,21 +134,45 @@ pub async fn get_package_version_pypi(package: &str) -> Result<String, PyscanErr
         .ok_or_else(|| PyscanError::Pypi(format!("No versions found for {package}")))
 }
 
+/// Normalizes a Python package name according to PEP 503:
+/// lowercase and replace any run of [-_.] with a single hyphen.
+pub fn pep503_normalize(name: &str) -> String {
+    let lowered = name.to_lowercase();
+    let mut result = String::with_capacity(lowered.len());
+    let mut last_was_sep = false;
+    for c in lowered.chars() {
+        if c == '-' || c == '_' || c == '.' {
+            if !last_was_sep {
+                result.push('-');
+                last_was_sep = true;
+            }
+        } else {
+            result.push(c);
+            last_was_sep = false;
+        }
+    }
+    result
+}
+
 pub fn pip_list() -> io::Result<HashMap<String, String>> {
     let output = std::process::Command::new("pip")
-        .arg("list")
+        .args(["list", "--format=json"])
         .output()
         .map_err(|_| io::Error::new(ErrorKind::Other, "Failed to execute 'pip list' command. pyscan caches the dependencies from pip with versions to be faster and it could not run 'pip list'. You can turn this off via just using --cache-off [note: theres a chance pyscan might still fallback to using pip]"))?;
 
     let output_str = str::from_utf8(&output.stdout)
         .map_err(|_| io::Error::new(ErrorKind::InvalidData, "Output from 'pip list' was not valid UTF-8. pyscan caches the dependencies from pip with versions to be faster and the output it recieved was not valid UTF-8. You can turn this off via just using --cache-off [note: theres a chance pyscan might still fallback to using pip]"))?;
 
-    let mut pip_list: HashMap<String, String> = HashMap::new();
+    let entries: Vec<serde_json::Value> = serde_json::from_str(output_str.trim())
+        .unwrap_or_default();
 
-    for line in output_str.lines().skip(2) {
-        let split: Vec<&str> = line.split_whitespace().collect();
-        if split.len() >= 2 {
-            pip_list.insert(split[0].to_string(), split[1].to_string());
+    let mut pip_list: HashMap<String, String> = HashMap::new();
+    for entry in entries {
+        if let (Some(name), Some(version)) = (
+            entry.get("name").and_then(|v| v.as_str()),
+            entry.get("version").and_then(|v| v.as_str()),
+        ) {
+            pip_list.insert(pep503_normalize(name), version.to_string());
         }
     }
 
@@ -167,7 +191,7 @@ pub fn vecdep_to_hashmap(v: &[Dependency]) -> HashMap<String, String> {
     let mut importmap: HashMap<String, String> = HashMap::new();
 
     v.iter().for_each(|d| {
-        importmap.insert(d.name.clone(), d.version.as_ref().unwrap().clone());
+        importmap.insert(pep503_normalize(&d.name), d.version.as_ref().unwrap().clone());
     });
 
     importmap
@@ -203,7 +227,8 @@ impl PipCache {
     }
 
     pub fn lookup(&self, package_name: &str) -> io::Result<String> {
-        match self.cache.get(package_name) {
+        let normalized = pep503_normalize(package_name);
+        match self.cache.get(&normalized) {
             Some(version) => Ok(version.to_string()),
             None => Err(Error::new(ErrorKind::NotFound, "Package not found in pip")),
         }
@@ -232,5 +257,28 @@ pub async fn check_pypi_status() -> bool {
     match _reqwest_send("get", "https://pypi.org".to_string()).await {
         Ok(res) => res.status().is_success(),
         Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pep503_normalize;
+
+    #[test]
+    fn normalize_sqlalchemy_variants() {
+        let canonical = pep503_normalize("SQLAlchemy");
+        assert_eq!(pep503_normalize("sqlalchemy"), canonical);
+        assert_eq!(canonical, "sqlalchemy");
+        // Separator variants normalize equivalently to each other
+        let with_hyphen = pep503_normalize("sql-alchemy");
+        assert_eq!(pep503_normalize("sql_alchemy"), with_hyphen);
+        assert_eq!(pep503_normalize("Sql.Alchemy"), with_hyphen);
+        assert_eq!(with_hyphen, "sql-alchemy");
+    }
+
+    #[test]
+    fn normalize_pyyaml() {
+        assert_eq!(pep503_normalize("PyYAML"), pep503_normalize("pyyaml"));
+        assert_eq!(pep503_normalize("py-yaml"), pep503_normalize("py_yaml"));
     }
 }

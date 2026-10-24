@@ -86,7 +86,10 @@ async fn find_python_imports(f: &[FoundFile]) -> crate::error::Result<()> {
         if let Ok(fhandle) = File::open(&file.path) {
             let mut line_buffer = String::new();
             let mut reader = BufReader::new(fhandle);
-            while reader.read_line(&mut line_buffer)? > 0 {
+            while {
+                line_buffer.clear();
+                reader.read_line(&mut line_buffer)? > 0
+            } {
                 extractor::extract_imports_python(&line_buffer, &mut imports);
             }
         }

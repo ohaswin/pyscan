@@ -182,12 +182,15 @@ impl Osv {
             vuln_map.insert(vuln.id.clone(), vuln);
         }
 
-        for vres in parsed.results {
+        for (vres, dep) in parsed.results.into_iter().zip(deps.iter()) {
             if let Some(vulns) = vres.vulns {
+                let installed_version = dep.version.as_deref().unwrap_or("");
                 let mut vecvulns: Vec<Vuln> = Vec::new();
                 for qv in vulns {
                     if let Some(v) = vuln_map.get(&qv.id) {
-                        vecvulns.push(v.clone());
+                        if is_version_affected(v, installed_version) {
+                            vecvulns.push(v.clone());
+                        }
                     }
                 }
 
@@ -282,4 +285,74 @@ impl Osv {
             None
         }
     }
+}
+
+/// Returns true if `installed_version` falls within any of the affected ranges
+/// for the given `Vuln`. Uses lenient semver parsing to handle pre-release
+/// versions like `2.1.0b2`.
+fn is_version_affected(vuln: &Vuln, installed_version: &str) -> bool {
+    use lenient_semver::Version as LenientVersion;
+
+    let installed = match LenientVersion::parse(installed_version) {
+        Ok(v) => v,
+        // If we can't parse the installed version, be conservative and report it.
+        Err(_) => return true,
+    };
+
+    let mut has_ecosystem_range = false;
+
+    for affected in &vuln.affected {
+        if let Some(ranges) = &affected.ranges {
+            for range in ranges {
+                if range.range_type != "ECOSYSTEM" {
+                    continue;
+                }
+                has_ecosystem_range = true;
+
+                let mut introduced: Option<LenientVersion> = None;
+
+                for event in &range.events {
+                    if let Some(ref intro_str) = event.introduced {
+                        if intro_str == "0" {
+                            introduced = LenientVersion::parse("0.0.0").ok();
+                        } else {
+                            introduced = LenientVersion::parse(intro_str).ok();
+                        }
+                    }
+                    if let Some(ref fixed_str) = event.fixed {
+                        let fixed = match LenientVersion::parse(fixed_str) {
+                            Ok(v) => v,
+                            Err(_) => return true,
+                        };
+                        let intro_ok = match &introduced {
+                            Some(intro) => installed >= *intro,
+                            None => true,
+                        };
+                        if intro_ok && installed < fixed {
+                            return true;
+                        }
+                        introduced = None;
+                    }
+                }
+
+                if let Some(ref intro) = introduced {
+                    if installed >= *intro {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        if let Some(versions) = &affected.versions {
+            if versions.iter().any(|v| v == installed_version) {
+                return true;
+            }
+        }
+    }
+
+    if !has_ecosystem_range {
+        return true;
+    }
+
+    false
 }

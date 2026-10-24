@@ -401,7 +401,8 @@ impl Vulnerability {
         }
         else {"Name In Context".to_string()};
 
-        let version_from_map = if let Some(v) = imports_info.get(&name_from_v) {
+        let normalized_name = crate::utils::pep503_normalize(&name_from_v);
+        let version_from_map = if let Some(v) = imports_info.get(&normalized_name) {
             v
         } else {
             &"parent package related to one of your dependencies".to_string()

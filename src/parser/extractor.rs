@@ -12,20 +12,95 @@ use crate::error::PyscanError;
 use crate::ARGS;
 use toml::{de::Error, Table, Value};
 
-static IMPORT_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*(?:from|import)\s+(\w+(?:\s*,\s*\w+)*)").unwrap());
+/// Matches `import foo`, `import foo, bar`, `import foo as f` — captures the
+/// comma-separated module list (group 1).
+static IMPORT_DIRECT_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^\s*import\s+([\w]+(?:\s*,\s*[\w]+)*)").unwrap()
+});
+
+/// Matches `from foo import ...` or `from foo.bar import ...` — captures the
+/// top-level module name only (group 1).
+static IMPORT_FROM_REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^\s*from\s+([\w]+)(?:\.[\w]+)*\s+import\s+").unwrap());
+
+/// Python standard-library module names that must not be sent to pip/PyPI.
+static STDLIB_MODULES: LazyLock<std::collections::HashSet<&'static str>> =
+    LazyLock::new(|| {
+        [
+            "__future__", "__main__", "_thread", "abc", "aifc", "argparse", "array",
+            "ast", "asynchat", "asyncio", "asyncore", "atexit", "audioop", "base64",
+            "bdb", "binascii", "binhex", "bisect", "builtins", "bz2", "calendar",
+            "cgi", "cgitb", "chunk", "cmath", "cmd", "code", "codecs", "codeop",
+            "colorsys", "compileall", "concurrent", "configparser", "contextlib",
+            "contextvars", "copy", "copyreg", "cProfile", "csv", "ctypes", "curses",
+            "dataclasses", "datetime", "dbm", "decimal", "difflib", "dis", "doctest",
+            "email", "encodings", "enum", "errno", "faulthandler", "fcntl",
+            "filecmp", "fileinput", "fnmatch", "fractions", "ftplib", "functools",
+            "gc", "getopt", "getpass", "gettext", "glob", "grp", "gzip", "hashlib",
+            "heapq", "hmac", "html", "http", "idlelib", "imaplib", "importlib",
+            "inspect", "io", "ipaddress", "itertools", "json", "keyword", "lib2to3",
+            "linecache", "locale", "logging", "lzma", "mailbox", "mailcap", "marshal",
+            "math", "mimetypes", "mmap", "modulefinder", "multiprocessing", "netrc",
+            "nis", "nntplib", "numbers", "operator", "optparse", "os", "ossaudiodev",
+            "pathlib", "pdb", "pickle", "pickletools", "pipes", "pkgutil", "platform",
+            "plistlib", "poplib", "posix", "posixpath", "pprint", "profile", "pstats",
+            "pty", "pwd", "py_compile", "pyclbr", "pydoc", "queue", "quopri",
+            "random", "re", "readline", "reprlib", "resource", "rlcompleter",
+            "runpy", "sched", "secrets", "select", "selectors", "shelve", "shlex",
+            "shutil", "signal", "site", "smtpd", "smtplib", "sndhdr", "socket",
+            "socketserver", "spwd", "sqlite3", "sre_compile", "sre_constants",
+            "sre_parse", "ssl", "stat", "statistics", "string", "stringprep",
+            "struct", "subprocess", "sunau", "symtable", "sys", "sysconfig",
+            "syslog", "tabnanny", "tarfile", "telnetlib", "tempfile", "termios",
+            "test", "textwrap", "threading", "time", "timeit", "tkinter", "token",
+            "tokenize", "tomllib", "trace", "traceback", "tracemalloc", "tty",
+            "turtle", "turtledemo", "types", "typing", "unicodedata", "unittest",
+            "urllib", "uu", "uuid", "venv", "warnings", "wave", "weakref",
+            "webbrowser", "wsgiref", "xdrlib", "xml", "xmlrpc", "zipapp",
+            "zipfile", "zipimport", "zlib", "zoneinfo",
+        ]
+        .into_iter()
+        .collect()
+    });
+
+fn is_stdlib_or_local(name: &str) -> bool {
+    name.starts_with('_') || STDLIB_MODULES.contains(name)
+}
 
 pub fn extract_imports_python(text: &str, imp: &mut Vec<Dependency>) {
-    for x in IMPORT_REGEX.find_iter(text) {
-        let mat = x.as_str().to_string();
-        let mat = mat.replacen("import", "", 1).trim().to_string();
+    for cap in IMPORT_FROM_REGEX.captures_iter(text) {
+        if let Some(m) = cap.get(1) {
+            let name = m.as_str().trim().to_string();
+            if !is_stdlib_or_local(&name) {
+                imp.push(Dependency {
+                    name,
+                    version: None,
+                    comparator: None,
+                    version_source: VersionSource::Code,
+                });
+            }
+        }
+    }
 
-        imp.push(Dependency {
-            name: mat,
-            version: None,
-            comparator: None,
-            version_source: VersionSource::Code,
-        })
+    for cap in IMPORT_DIRECT_REGEX.captures_iter(text) {
+        if let Some(m) = cap.get(1) {
+            for part in m.as_str().split(',') {
+                let module = part
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                let top_level = module.split('.').next().unwrap_or("").trim();
+                if !top_level.is_empty() && !is_stdlib_or_local(top_level) {
+                    imp.push(Dependency {
+                        name: top_level.to_string(),
+                        version: None,
+                        comparator: None,
+                        version_source: VersionSource::Code,
+                    });
+                }
+            }
+        }
     }
 }
 
@@ -561,5 +636,63 @@ pub fn extract_imports_spdx(content: serde_json::Value, imp: &mut Vec<Dependency
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn extract(text: &str) -> Vec<String> {
+        let mut deps = Vec::new();
+        extract_imports_python(text, &mut deps);
+        deps.into_iter().map(|d| d.name).collect()
+    }
+
+    #[test]
+    fn stdlib_pathlib_not_extracted() {
+        let names = extract("from pathlib import Path");
+        assert!(names.is_empty(), "pathlib is stdlib and should be filtered out, got: {:?}", names);
+    }
+
+    #[test]
+    fn stdlib_os_sys_not_extracted() {
+        let names = extract("import os\nimport sys");
+        assert!(names.is_empty(), "os and sys are stdlib, got: {:?}", names);
+    }
+
+    #[test]
+    fn third_party_requests_extracted() {
+        let names = extract("import requests");
+        assert_eq!(names, vec!["requests"]);
+    }
+
+    #[test]
+    fn from_requests_sessions_extracts_requests() {
+        let names = extract("from requests.sessions import Session");
+        assert_eq!(names, vec!["requests"]);
+    }
+
+    #[test]
+    fn comma_separated_imports() {
+        let names = extract("import numpy, pandas");
+        assert!(names.contains(&"numpy".to_string()), "missing numpy, got {:?}", names);
+        assert!(names.contains(&"pandas".to_string()), "missing pandas, got {:?}", names);
+    }
+
+    #[test]
+    fn import_alias_extracts_module_name() {
+        let names = extract("import numpy as np");
+        assert_eq!(names, vec!["numpy"]);
+    }
+
+    #[test]
+    fn multiline_each_import_once() {
+        let text = "import requests\nimport flask\n";
+        let names = extract(text);
+        let count_requests = names.iter().filter(|n| n.as_str() == "requests").count();
+        let count_flask = names.iter().filter(|n| n.as_str() == "flask").count();
+        assert_eq!(count_requests, 1, "requests should appear exactly once");
+        assert_eq!(count_flask, 1, "flask should appear exactly once");
     }
 }
