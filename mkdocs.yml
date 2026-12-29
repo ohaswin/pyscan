@@ -1,0 +1,103 @@
+site_name: Pyscan
+site_description: Scan Python dependencies with Pyscan and understand how the Rust CLI works.
+repo_url: https://github.com/ohaswin/pyscan
+repo_name: ohaswin/pyscan
+edit_uri: edit/master/docs/
+theme:
+  name: material
+  font: false
+  icon:
+    logo: material/shield-search
+  features:
+    - navigation.tabs
+    - navigation.indexes
+    - navigation.footer
+    - search.highlight
+    - content.code.copy
+  palette:
+    - scheme: default
+      primary: teal
+      accent: deep orange
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - scheme: slate
+      primary: teal
+      accent: amber
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+extra_css:
+  - stylesheets/diagrams.css
+plugins:
+  - search
+markdown_extensions:
+  - admonition
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    anchors: warn
+nav:
+  - Home: index.md
+  - Getting started:
+      - getting-started/installation.md
+      - getting-started/quickstart.md
+      - getting-started/first-scan.md
+  - Usage:
+      - usage/cli-reference.md
+      - usage/dependency-sources.md
+      - usage/version-resolution.md
+      - usage/ignoring-vulnerabilities.md
+      - usage/output-and-exit-codes.md
+      - usage/docker.md
+      - usage/troubleshooting.md
+  - Architecture:
+      - architecture/overview.md
+      - architecture/execution-flow.md
+      - architecture/data-models.md
+      - architecture/concurrency.md
+      - architecture/error-handling.md
+      - architecture/evolution.md
+      - architecture/implementation-audit.md
+  - Internals:
+      - CLI: internals/cli/index.md
+      - Parser:
+          - internals/parser/index.md
+          - internals/parser/discovery.md
+          - internals/parser/requirements.md
+          - internals/parser/pyproject.md
+          - internals/parser/uv-lock.md
+          - internals/parser/sbom.md
+          - internals/parser/python-imports.md
+      - Scanner:
+          - internals/scanner/index.md
+          - internals/scanner/osv-client.md
+          - internals/scanner/advisory-matching.md
+          - internals/scanner/api-models.md
+      - Display:
+          - internals/display/index.md
+          - internals/display/rendering.md
+          - internals/display/diagnostics.md
+      - Utilities:
+          - internals/utilities/index.md
+          - internals/utilities/pip-cache.md
+          - internals/utilities/pypi.md
+      - Docker: internals/docker/index.md
+  - Development:
+      - development/setup.md
+      - development/testing.md
+      - development/extending-pyscan.md
+      - development/benchmarking.md
+      - development/packaging-and-releases.md
+      - development/documentation.md

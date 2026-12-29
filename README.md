@@ -13,19 +13,12 @@
   <img src="./benchmarks/assets/readme_benchmark.svg" alt="Pyscan Performance Benchmark">
 </p>
 
-<p align="center">
-  Pyscan is a highly concurrent vulnerability scanner written in Rust. It automatically traverses your Python project, extracts dependencies across various packaging formats, and cross-references them against the <a href="https://osv.dev/">Open Source Vulnerabilities (OSV)</a> database in a single asynchronous batch request.
-</p>
+Pyscan is a Rust CLI that checks Python package versions against the free
+[OSV API](https://osv.dev/). It sends one batch of package queries and fetches
+details for distinct advisory IDs in parallel.
 
----
-
-Pyscan was engineered to solve the performance and memory bottlenecks of traditional Python-based security tools:
-- **Performance Gains:** Achieves up to a **5.25x speedup** against industry-standard tools like `pip-audit` and `safety` on medium to large datasets. Pyscan's runtime operates on an $O(\text{vulns})$ time complexity model, execution time scales with the number of vulnerabilities found, **not** the number of dependencies you have.
-- **Flat Memory Footprint:** Pyscan's memory usage stays completely flat (~45MB) whether you're scanning 15 dependencies or 700+ dependencies. Pretty solid for memory-constrained CI/CD pipelines.
-- **Universal Support:** Automatically resolves and extracts dependencies from SBOMs (**CycloneDX**, **SPDX**), `uv.lock`, `requirements.txt`, `pyproject.toml` (Poetry, Hatch, PDM, Flit), or dynamically by parsing your raw `.py` source code.
-- **Reachability Analysis:** Pyscan goes beyond static manifest parsing. It uses heuristics to scan your source code, locating and highlighting exactly where a vulnerable dependency is imported, providing instant context for remediation.
-
-Read the deep-dive in [Benchmarks Report](BENCHMARKS.md).
+[Documentation](docs/index.md) · [CLI reference](docs/usage/cli-reference.md) ·
+[Architecture](docs/architecture/overview.md) · [Benchmark report](BENCHMARKS.md)
 
 ## Installation
 
@@ -54,19 +47,31 @@ pyscan
 pyscan -d path/to/src
 ```
 
-### Dependency Resolution Precedence
-If multiple source files are present, Pyscan extracts dependencies following this priority chain:
-1. SBOMs (`bom.json`, `spdx.json`)
-2. `uv.lock`
-3. `requirements.txt`
-4. `pyproject.toml`
-5. Raw Source Code (`.py`)
+### Which dependencies are scanned?
 
-*Pyscan will fall back to querying PyPI for the latest version if a dependency is found without a strictly pinned version, though adhering to PEP-508 syntax is highly recommended.*
+Pyscan reads one directory and selects the first available input type in this order.
 
-## Building & Architecture
+1. `requirements.txt`
+2. `constraints.txt`
+3. `uv.lock`
+4. CycloneDX JSON
+5. SPDX JSON
+6. `pyproject.toml`
+7. `setup.py`
+8. Other Python files
 
-Pyscan requires a Rust toolchain `>= v1.70` and leverages asynchronous networking via `reqwest` and `tokio` to parallelize OSV queries and maximize throughput. If you're interested in how the parser and scanner are structured, check out the[Architecture Overview](./architecture/).
+See [supported filenames and formats](docs/usage/dependency-sources.md).
+For unpinned requirements Pyscan normally tries local pip, then PyPI.
+[Version selection](docs/usage/version-resolution.md) explains the limits of range handling.
+
+**CI users** should review [output and exit codes](docs/usage/output-and-exit-codes.md).
+A successful JSON export returns 0 even when OSV returns advisory IDs.
+
+## Building and architecture
+
+Use current stable Rust and run `cargo build --locked`. See the
+[developer guide](docs/development/setup.md), [implementation audit](docs/architecture/implementation-audit.md)
+and [MkDocs preview instructions](docs/development/documentation.md).
 
 ## Disclaimer
 

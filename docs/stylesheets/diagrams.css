@@ -1,0 +1,8 @@
+/* Keep labels readable on narrow screens without widening the whole page. */
+.diagram-scroll {
+  overflow-x: auto;
+}
+
+.diagram-scroll .mermaid {
+  min-width: 36rem;
+}

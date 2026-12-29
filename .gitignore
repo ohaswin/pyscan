@@ -13,6 +13,8 @@ __pycache__/
 .venv/
 env/
 .env
+.env.*
+!.env.example
 bin/
 build/
 develop-eggs/
@@ -72,13 +74,23 @@ docs/_build/
 # Pyenv
 .python-version
 out.txt
-requirements.txt
+/requirements.txt
 ptest
-
-tests
+/tests/req/requirements.txt
 
 # Benchmark results (generated)
 benchmarks/results/
 
 # Node dependencies for graphs
 node_modules/
+
+# Local MkDocs preview and build
+/.venv-docs/
+/site/
+
+# Local assistant and Spec Kit workspace
+/.agents/
+/.specify/
+
+# Docker scan scratch files
+/tmp/docker-files/
